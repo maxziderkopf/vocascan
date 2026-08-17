@@ -129,6 +129,21 @@ angezeigt.
    über Zeilenabstände erkannt. Dieses Verfahren ist am unsichersten und wird
    deshalb mit einer Warnung versehen.
 
+**Farbige Zeilen überspringen.** Auf vielen Vokabelseiten stehen Beispielsätze
+und Merkkästen in einer anderen Farbe – meist blau. Die App misst im
+Originalfoto die Schriftfarbe jeder Zeile (Sättigung im HSV-Raum, gemessen nur
+an den Schriftpixeln) und entfernt farbige Zeilen **vor** der Paarbildung.
+Das ist der entscheidende Punkt: Würde man sie erst danach ausblenden, hätte ein
+blauer Beispielsatz die Vokabel darüber schon verunreinigt oder wäre selbst zu
+einem Scheinpaar zerlegt worden. Der Schalter sitzt direkt in der Prüfansicht
+und in den Einstellungen; beide Varianten werden vorab berechnet, das Umschalten
+geht also ohne erneutes Scannen.
+
+**Zwei Durchgänge, wenn nötig.** Der erste Durchgang läuft auf dem
+Schwarz-Weiß-Bild. Ist das Ergebnis unsicher, startet automatisch ein zweiter
+auf kontrastnormalisierten Graustufen – gut bei dünner oder blasser Schrift –
+und das bessere Ergebnis gewinnt. Bei eindeutigen Fotos kostet das keine Zeit.
+
 Zusätzlich:
 
 * Nummerierungen (`1.`, `12)`) und Aufzählungszeichen werden entfernt.
@@ -141,12 +156,20 @@ Zusätzlich:
   Wortendungen bestimmt — für beide Spalten getrennt, aber gemeinsam bewertet,
   damit nicht beiden dieselbe Sprache zugewiesen wird.
 
+**Nachvollziehbarkeit statt Vertrauensvorschuss.** Zu jedem erkannten Eintrag
+zeigt die Prüfansicht den **echten Bildausschnitt aus deinem Foto** direkt über
+den Eingabefeldern. Man sieht also nebeneinander, was auf dem Blatt steht und
+was die App daraus gemacht hat – Lesefehler fallen dadurch sofort auf, statt
+erst beim Lernen. Dazu steht bei jedem Eintrag, wie sicher die Erkennung war
+(z. B. „96 % sicher").
+
 **Umgang mit schlechten Fotos.** Jeder Eintrag bekommt eine Konfidenz aus
 OCR-Sicherheit und Verlässlichkeit des Layout-Verfahrens. Alles Unsichere wird
 in der Prüfansicht farbig markiert, nach oben sortiert und mit dem Grund
-versehen („Texterkennung unsicher", „Verdächtige Zeichen erkannt"). Bei
-unscharfen, kontraktarmen oder schrägen Fotos erscheint zusätzlich ein Hinweis
-über dem Ergebnis. Es wird **nie** stillschweigend etwas übernommen.
+versehen („Texterkennung unsicher", „Verdächtige Zeichen erkannt", „Sehr kurzer
+Eintrag"). Bei unscharfen, kontrastarmen oder schrägen Fotos erscheint
+zusätzlich ein Hinweis über dem Ergebnis. Es wird **nie** stillschweigend etwas
+übernommen.
 
 ---
 
@@ -186,6 +209,18 @@ await __vocascanSeed()     // Beispiel-Lernset anlegen, um Lernmodi zu testen
 ```
 
 ---
+
+## 5b. Ordner und Sprachfilter
+
+Lernsets lassen sich in **benannte Ordner** einsortieren – etwa „Englisch
+Klassenarbeit 12.03." oder „Spanisch Unit 4". Der Ordner wird direkt beim
+Erstellen eines Lernsets nach dem Scan gewählt (oder dort neu angelegt) und
+lässt sich später unter *Set verwalten → Ordner* jederzeit ändern.
+
+In der Lernset-Übersicht sind die Sets nach Ordnern gruppiert; darüber filtert
+ein **Sprachfilter** auf einzelne Sprachen. Ordner lassen sich umbenennen und
+löschen – beim Löschen bleiben die Lernsets erhalten und rutschen zurück nach
+„Nicht einsortiert". Ein Ordner ist eine Schublade, kein Besitzer.
 
 ## 6. Spaced Repetition
 
@@ -291,6 +326,9 @@ Ehrlich benannt, damit klar ist, was der Prototyp kann und was nicht:
 
 * **Handschrift** erkennt Tesseract nur eingeschränkt. Sauber gedruckte Blätter
   funktionieren sehr gut, Handschrift ist der Fall für die KI-Option.
+* **Die Farberkennung braucht echten Farbunterschied.** Dunkelgraue oder sehr
+  blasse Schrift wird als „schwarz" gewertet. Kräftiges Blau, Rot oder Grün
+  erkennt sie zuverlässig; sehr helles Pastell eher nicht.
 * **Mehr als zwei Spalten** werden aktuell auf die deutlichste Trennung
   reduziert. Drei- und mehrspaltige Layouts sind noch nicht abgedeckt.
 * **Kein Geräte-Abgleich.** Lernsets liegen nur lokal. Ein Export/Import als
