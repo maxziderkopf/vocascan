@@ -6,7 +6,7 @@
  * über useSyncExternalStore. Dadurch ist die App auch offline sofort bedienbar.
  */
 import { useSyncExternalStore } from 'react';
-import type { Card, DraftEntry, GlobalStats, LangCode, Settings, VocabSet } from '../types';
+import type { Card, DraftEntry, Folder, GlobalStats, LangCode, Settings, VocabSet } from '../types';
 import * as db from './db';
 import { todayKey, daysBetween, uid } from './util';
 import { newCardDefaults } from '../srs/scheduler';
@@ -15,6 +15,7 @@ interface AppState {
   ready: boolean;
   sets: VocabSet[];
   cards: Card[];
+  folders: Folder[];
   settings: Settings;
   stats: GlobalStats;
 }
@@ -27,7 +28,21 @@ export const DEFAULT_SETTINGS: Settings = {
   newPerSession: 12,
   sessionSize: 20,
   lenientAnswers: true,
+  ignoreColoredText: true,
+  thoroughScan: true,
 };
+
+/** Farbauswahl für neue Ordner – wird der Reihe nach vergeben. */
+export const FOLDER_COLORS = [
+  '#4f46e5',
+  '#0ea5e9',
+  '#15a05a',
+  '#d97706',
+  '#dc2626',
+  '#9333ea',
+  '#0d9488',
+  '#db2777',
+];
 
 const DEFAULT_STATS: GlobalStats = {
   streak: 0,
@@ -42,6 +57,7 @@ let state: AppState = {
   ready: false,
   sets: [],
   cards: [],
+  folders: [],
   settings: DEFAULT_SETTINGS,
   stats: DEFAULT_STATS,
 };
@@ -73,9 +89,10 @@ let initPromise: Promise<void> | null = null;
 export function initStore(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
-    const [sets, cards, settings, stats] = await Promise.all([
+    const [sets, cards, folders, settings, stats] = await Promise.all([
       db.getAllSets(),
       db.getAllCards(),
+      db.getAllFolders(),
       db.kvGet<Settings>('settings'),
       db.kvGet<GlobalStats>('stats'),
     ]);
@@ -83,6 +100,7 @@ export function initStore(): Promise<void> {
       ready: true,
       sets: sets.sort((a, b) => b.updatedAt - a.updatedAt),
       cards,
+      folders: folders.sort((a, b) => a.createdAt - b.createdAt),
       settings: { ...DEFAULT_SETTINGS, ...(settings ?? {}) },
       stats: { ...DEFAULT_STATS, ...(stats ?? {}) },
     });
@@ -100,6 +118,60 @@ export function getSet(setId: string): VocabSet | undefined {
   return state.sets.find((s) => s.id === setId);
 }
 
+export function getFolder(folderId: string | null | undefined): Folder | undefined {
+  if (!folderId) return undefined;
+  return state.folders.find((f) => f.id === folderId);
+}
+
+// ------------------------------------------------------------------ Ordner
+
+export async function createFolder(name: string): Promise<Folder> {
+  const folder: Folder = {
+    id: uid('f'),
+    name: name.trim() || 'Neuer Ordner',
+    color: FOLDER_COLORS[state.folders.length % FOLDER_COLORS.length],
+    createdAt: Date.now(),
+  };
+  await db.putFolder(folder);
+  setState({ folders: [...state.folders, folder] });
+  return folder;
+}
+
+export async function renameFolder(folderId: string, name: string): Promise<void> {
+  const folder = getFolder(folderId);
+  if (!folder) return;
+  const updated = { ...folder, name: name.trim() || folder.name };
+  await db.putFolder(updated);
+  setState({ folders: state.folders.map((f) => (f.id === folderId ? updated : f)) });
+}
+
+export async function setFolderColor(folderId: string, color: string): Promise<void> {
+  const folder = getFolder(folderId);
+  if (!folder) return;
+  const updated = { ...folder, color };
+  await db.putFolder(updated);
+  setState({ folders: state.folders.map((f) => (f.id === folderId ? updated : f)) });
+}
+
+/** Löscht den Ordner – die Lernsets darin bleiben erhalten. */
+export async function removeFolder(folderId: string): Promise<void> {
+  const freed = await db.deleteFolder(folderId);
+  const freedIds = new Set(freed.map((s) => s.id));
+  setState({
+    folders: state.folders.filter((f) => f.id !== folderId),
+    sets: state.sets.map((s) => (freedIds.has(s.id) ? { ...s, folderId: null } : s)),
+  });
+}
+
+/** Verschiebt ein Lernset in einen Ordner (oder mit `null` wieder heraus). */
+export async function moveSetToFolder(setId: string, folderId: string | null): Promise<void> {
+  const set = getSet(setId);
+  if (!set) return;
+  const updated = { ...set, folderId, updatedAt: Date.now() };
+  await db.putSet(updated);
+  setState({ sets: state.sets.map((s) => (s.id === setId ? updated : s)) });
+}
+
 // -------------------------------------------------------------- Mutationen
 
 export async function updateSettings(patch: Partial<Settings>): Promise<void> {
@@ -114,6 +186,7 @@ export async function createSetFromEntries(options: {
   srcLang: LangCode;
   dstLang: LangCode;
   entries: DraftEntry[];
+  folderId?: string | null;
 }): Promise<VocabSet> {
   const now = Date.now();
   const set: VocabSet = {
@@ -125,6 +198,7 @@ export async function createSetFromEntries(options: {
     updatedAt: now,
     studyMs: 0,
     sessions: 0,
+    folderId: options.folderId ?? null,
   };
   const cards: Card[] = options.entries.map((entry) => ({
     id: uid('c'),

@@ -89,6 +89,61 @@ export async function recognize(
 ): Promise<OcrResult> {
   progressListener = onProgress ?? null;
   try {
+    return await recognizeOnce(image, langs);
+  } finally {
+    progressListener = null;
+  }
+}
+
+/**
+ * Zwei-Pass-Erkennung für mehr Verlässlichkeit.
+ *
+ * Der erste Durchgang läuft auf dem harten Schwarz-Weiß-Bild – das ist bei
+ * sauberen Vorlagen am genauesten. Ist das Ergebnis unsicher (niedrige
+ * Wortkonfidenz oder auffällig wenige Zeilen), wird ein zweiter Durchgang auf
+ * dem kontrastnormalisierten Graustufenbild gestartet und das bessere Ergebnis
+ * verwendet. Das kostet nur dann Zeit, wenn es nötig ist.
+ */
+export async function recognizeBest(
+  binaryImage: HTMLCanvasElement,
+  grayImage: HTMLCanvasElement,
+  langs: string[],
+  options: { thorough: boolean },
+  onProgress?: (p: OcrProgress) => void,
+): Promise<OcrResult> {
+  progressListener = onProgress ?? null;
+  try {
+    const first = await recognizeOnce(binaryImage, langs);
+    if (!options.thorough || isConfident(first)) {
+      return { ...first, passes: 1 };
+    }
+
+    progressListener?.({ progress: 0.5, label: 'Zweiter Durchgang für mehr Genauigkeit …' });
+    const second = await recognizeOnce(grayImage, langs);
+
+    // Das Ergebnis mit dem höheren Gesamtwert gewinnt. Die Zeilenzahl fließt
+    // mit ein, damit ein Durchgang mit wenigen, aber sicheren Fetzen nicht
+    // gegen einen vollständigen mit leicht niedrigerer Konfidenz gewinnt.
+    const better = scoreResult(second) > scoreResult(first) ? second : first;
+    return { ...better, passes: 2 };
+  } finally {
+    progressListener = null;
+  }
+}
+
+/** Reicht die Erkennungsgüte, oder lohnt sich ein zweiter Durchgang? */
+function isConfident(result: OcrResult): boolean {
+  return result.meanConfidence >= 86 && result.lines.length >= 3;
+}
+
+function scoreResult(result: OcrResult): number {
+  const words = result.lines.reduce((sum, line) => sum + line.words.length, 0);
+  return result.meanConfidence * Math.min(1, words / 8);
+}
+
+/** Ein einzelner Erkennungsdurchgang. */
+async function recognizeOnce(image: HTMLCanvasElement, langs: string[]): Promise<OcrResult> {
+  {
     const worker = await getWorker(langs);
     const { data } = await worker.recognize(image, {}, { blocks: true, text: true });
 
@@ -140,7 +195,5 @@ export async function recognize(
       meanConfidence,
       rawText: data.text ?? lines.map((l) => l.text).join('\n'),
     };
-  } finally {
-    progressListener = null;
   }
 }

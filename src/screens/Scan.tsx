@@ -5,7 +5,8 @@
 import { useRef, useState } from 'react';
 import type { ParseResult } from '../types';
 import { prepareImage } from '../ocr/imagePrep';
-import { recognize } from '../ocr/recognize';
+import { recognizeBest } from '../ocr/recognize';
+import { analyzeLineColors } from '../ocr/inkColor';
 import { parseVocabulary } from '../ocr/parser';
 import { AiError, structureWithAi } from '../ocr/ai';
 import { useStore } from '../lib/store';
@@ -15,11 +16,24 @@ import type { Screen } from '../App';
 type Phase = 'idle' | 'preparing' | 'ocr' | 'ai' | 'error';
 
 export interface ScanOutcome {
+  /** Ergebnis ohne farbige Zeilen (Beispielsätze o. Ä. herausgefiltert). */
   result: ParseResult;
+  /**
+   * Ergebnis mit allen Zeilen. Beide werden vorab berechnet, damit der
+   * Schalter in der Prüfansicht ohne erneutes Scannen umschalten kann.
+   */
+  resultWithColored: ParseResult;
+  /** Wie viele farbige Zeilen gefunden wurden. */
+  coloredCount: number;
   previewUrl: string;
+  /** Maße des Vorschaubilds – nötig, um Bildausschnitte korrekt zu positionieren. */
+  previewWidth: number;
+  previewHeight: number;
   addToSetId?: string;
   qualityWarnings: string[];
   aiNotice?: string;
+  /** Anzahl der Erkennungsdurchgänge (2 = die App hat nachgebessert). */
+  passes: number;
 }
 
 export function Scan({
@@ -53,18 +67,30 @@ export function Scan({
       setProgress(0.1);
       const prepared = await prepareImage(file);
 
-      // 2. Texterkennung
+      // 2. Texterkennung – bei unsicherem Ergebnis automatisch ein zweiter Durchgang
       setPhase('ocr');
-      const ocr = await recognize(prepared.canvas, settings.ocrLangs, (p) => {
-        setStatusLabel(p.label);
-        setProgress(Math.max(0.1, p.progress));
-      });
+      const rawOcr = await recognizeBest(
+        prepared.canvas,
+        prepared.grayCanvas,
+        settings.ocrLangs,
+        { thorough: settings.thoroughScan },
+        (p) => {
+          setStatusLabel(p.label);
+          setProgress(Math.max(0.1, p.progress));
+        },
+      );
 
-      // 3. Struktur erkennen – lokal
-      let result = parseVocabulary(ocr);
+      // 3. Schriftfarbe je Zeile im Originalfoto messen (blaue Beispielsätze usw.)
+      setStatusLabel('Textfarben werden geprüft …');
+      const ocr = { ...rawOcr, lines: analyzeLineColors(prepared.preview, rawOcr.lines) };
+
+      // 4. Struktur erkennen – lokal, einmal ohne und einmal mit farbigen Zeilen
+      let result = parseVocabulary(ocr, { skipColored: true });
+      const resultWithColored = parseVocabulary(ocr, { skipColored: false });
+      const coloredCount = ocr.lines.filter((l) => l.ink?.colored).length;
       let aiNotice: string | undefined;
 
-      // 4. Optional: KI zur besseren Strukturierung
+      // 5. Optional: KI zur besseren Strukturierung
       if (aiEnabled) {
         setPhase('ai');
         setStatusLabel('Claude strukturiert die Vokabeln …');
@@ -88,15 +114,20 @@ export function Scan({
         }
       }
 
-      const previewUrl = prepared.preview.toDataURL('image/jpeg', 0.7);
+      const previewUrl = prepared.preview.toDataURL('image/jpeg', 0.72);
       setPhase('idle');
       setProgress(0);
       onDone({
         result,
+        resultWithColored,
+        coloredCount,
         previewUrl,
+        previewWidth: prepared.preview.width,
+        previewHeight: prepared.preview.height,
         addToSetId,
         qualityWarnings: prepared.quality.warnings,
         aiNotice,
+        passes: rawOcr.passes ?? 1,
       });
     } catch (err) {
       setPhase('error');

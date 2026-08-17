@@ -12,7 +12,15 @@
  * Jeder Eintrag bekommt eine Konfidenz. Alles Unsichere wird markiert, statt
  * es stillschweigend zu übernehmen – der Nutzer soll Fehler sehen können.
  */
-import type { DraftEntry, OcrLine, OcrResult, ParseMethod, ParseResult } from '../types';
+import type {
+  BBox,
+  DraftEntry,
+  InkColor,
+  OcrLine,
+  OcrResult,
+  ParseMethod,
+  ParseResult,
+} from '../types';
 import { detectPair, headerLang } from './languages';
 import { uid } from '../lib/util';
 
@@ -24,6 +32,29 @@ interface Cell {
 interface Pair {
   left: Cell;
   right: Cell;
+  /** Position im Foto – damit die Prüfansicht den Ausschnitt zeigen kann. */
+  bbox?: BBox;
+  /** Schriftfarbe der Quellzeile(n). */
+  ink?: InkColor;
+}
+
+/** Umschließendes Rechteck mehrerer Zeilen. */
+function unionBBox(...boxes: (BBox | undefined)[]): BBox | undefined {
+  const valid = boxes.filter((b): b is BBox => Boolean(b));
+  if (valid.length === 0) return undefined;
+  return {
+    x0: Math.min(...valid.map((b) => b.x0)),
+    y0: Math.min(...valid.map((b) => b.y0)),
+    x1: Math.max(...valid.map((b) => b.x1)),
+    y1: Math.max(...valid.map((b) => b.y1)),
+  };
+}
+
+/** Von zwei Zeilenfarben die "auffälligere" behalten. */
+function mergeInk(a?: InkColor, b?: InkColor): InkColor | undefined {
+  if (a?.colored) return a;
+  if (b?.colored) return b;
+  return a ?? b;
 }
 
 /** Verlässlichkeits-Faktor je Verfahren – fließt in die Konfidenz ein. */
@@ -163,7 +194,7 @@ function splitByColumn(lines: OcrLine[], boundary: number): { pairs: Pair[]; ign
     const right = mkCell(rightWords);
 
     if (left.text && right.text) {
-      pairs.push({ left, right });
+      pairs.push({ left, right, bbox: line.bbox, ink: line.ink });
       continue;
     }
 
@@ -173,12 +204,18 @@ function splitByColumn(lines: OcrLine[], boundary: number): { pairs: Pair[]; ign
     if (previous && (left.text || right.text)) {
       const side = left.text ? 'left' : 'right';
       const cell = left.text ? left : right;
+      // Andersfarbige Zeilen gehören nicht zum vorherigen Eintrag: ein blauer
+      // Beispielsatz unter einer schwarzen Vokabel ist eine eigene Zeile,
+      // keine Fortsetzung. Ohne diese Prüfung würde er die Vokabel verunreinigen.
+      const sameInk = Boolean(previous.ink?.colored) === Boolean(line.ink?.colored);
       // Nur anhängen, wenn es plausibel eine Fortsetzung ist (kurzer Zusatz).
-      if (cell.text.length <= 30 && previous[side].text.length + cell.text.length <= 80) {
+      if (sameInk && cell.text.length <= 30 && previous[side].text.length + cell.text.length <= 80) {
         previous[side] = {
           text: `${previous[side].text} ${cell.text}`.trim(),
           conf: Math.min(previous[side].conf, cell.conf),
         };
+        previous.bbox = unionBBox(previous.bbox, line.bbox);
+        previous.ink = mergeInk(previous.ink, line.ink);
         continue;
       }
     }
@@ -262,6 +299,8 @@ function splitByColumnBands(
     pairs.push({
       left: { text: leftText, conf: lineConfidence(leftLine) },
       right: { text: rightText, conf: lineConfidence(rightLine) },
+      bbox: unionBBox(leftLine.bbox, rightLine.bbox),
+      ink: mergeInk(leftLine.ink, rightLine.ink),
     });
   }
 
@@ -351,8 +390,9 @@ const SEPARATORS: { name: string; re: RegExp }[] = [
 ];
 
 function splitBySeparator(lines: OcrLine[]): { pairs: Pair[]; ignored: string[] } | null {
-  const texts = lines.map((l) => ({ text: l.text, conf: lineConfidence(l) }));
-  const usable = texts.filter((t) => t.text.trim().length > 0);
+  const usable = lines
+    .filter((l) => l.text.trim().length > 0)
+    .map((l) => ({ text: l.text, conf: lineConfidence(l), bbox: l.bbox, ink: l.ink }));
   if (usable.length < 2) return null;
 
   let bestName = '';
@@ -389,7 +429,12 @@ function splitBySeparator(lines: OcrLine[]): { pairs: Pair[]; ignored: string[] 
       ignored.push(line.text);
       continue;
     }
-    pairs.push({ left: { text: left, conf: line.conf }, right: { text: right, conf: line.conf } });
+    pairs.push({
+      left: { text: left, conf: line.conf },
+      right: { text: right, conf: line.conf },
+      bbox: line.bbox,
+      ink: line.ink,
+    });
   }
   return { pairs, ignored };
 }
@@ -434,6 +479,8 @@ function splitAlternating(lines: OcrLine[]): { pairs: Pair[]; ignored: string[] 
     pairs.push({
       left: { text: left, conf: lineConfidence(a) },
       right: { text: right, conf: lineConfidence(b) },
+      bbox: unionBBox(a.bbox, b.bbox),
+      ink: mergeInk(a.ink, b.ink),
     });
   };
 
@@ -487,12 +534,19 @@ function toEntries(pairs: Pair[], method: ParseMethod): { entries: DraftEntry[];
     const rawConf = Math.min(pair.left.conf, pair.right.conf) * METHOD_FACTOR[method];
 
     const reasons: string[] = [];
-    if (rawConf < 0.72) reasons.push('Texterkennung unsicher');
+    // Strengere Schwelle als zuvor: lieber einmal zu viel nachfragen als eine
+    // falsch gelesene Vokabel unbemerkt ins Lernset übernehmen.
+    if (rawConf < 0.82) reasons.push('Texterkennung unsicher');
     if (term.split(' ').length > 6 || translation.split(' ').length > 6)
       reasons.push('Ungewöhnlich lang – evtl. zwei Zeilen zusammengefallen');
-    if (/[|_~^{}\\]/.test(term + translation)) reasons.push('Verdächtige Zeichen erkannt');
+    if (/[|_~^{}\\<>]/.test(term + translation)) reasons.push('Verdächtige Zeichen erkannt');
     if (term.toLowerCase() === translation.toLowerCase())
       reasons.push('Begriff und Übersetzung sind identisch');
+    // Einzelne Buchstaben oder Ziffernreste sind fast immer Lesefehler.
+    if (term.replace(/\W/g, '').length <= 1 || translation.replace(/\W/g, '').length <= 1)
+      reasons.push('Sehr kurzer Eintrag – bitte prüfen');
+    if (/\d{2,}/.test(term) || /\d{2,}/.test(translation))
+      reasons.push('Enthält Zahlen – evtl. Seitenzahl oder Nummerierung');
 
     const note = [leftSplit.note, rightSplit.note].filter(Boolean).join(' · ') || undefined;
 
@@ -505,6 +559,8 @@ function toEntries(pairs: Pair[], method: ParseMethod): { entries: DraftEntry[];
       needsReview: reasons.length > 0,
       reviewReason: reasons[0],
       source: method,
+      bbox: pair.bbox,
+      ink: pair.ink,
     });
   }
 
@@ -513,9 +569,18 @@ function toEntries(pairs: Pair[], method: ParseMethod): { entries: DraftEntry[];
 
 /**
  * Hauptfunktion: OCR-Ergebnis -> Vokabelpaare + Sprachvorschlag.
+ *
+ * `skipColored` entfernt farbig gedruckte Zeilen, BEVOR Paare gebildet werden.
+ * Das ist wichtiger als es klingt: Ein blauer Beispielsatz, der quer über beide
+ * Spalten läuft, würde sonst zu einem Scheinpaar zerlegt oder an die Vokabel
+ * darüber angehängt. Erst herausfiltern, dann zuordnen.
  */
-export function parseVocabulary(ocr: OcrResult): ParseResult {
+export function parseVocabulary(
+  ocr: OcrResult,
+  options: { skipColored?: boolean } = {},
+): ParseResult {
   const warnings: string[] = [];
+  let removedColored = 0;
   const lines = ocr.lines.filter((l) => {
     if (l.text.trim().length === 0) return false;
     // Hochkant-Artefakte am Blattrand (Schatten, Heftrand) aussortieren:
@@ -523,6 +588,10 @@ export function parseVocabulary(ocr: OcrResult): ParseResult {
     const width = l.bbox.x1 - l.bbox.x0;
     const height = l.bbox.y1 - l.bbox.y0;
     if (height > width * 2 && width < ocr.pageWidth * 0.05) return false;
+    if (options.skipColored && l.ink?.colored) {
+      removedColored++;
+      return false;
+    }
     return true;
   });
 
@@ -626,6 +695,10 @@ export function parseVocabulary(ocr: OcrResult): ParseResult {
     warnings.push('Die Textqualität des Fotos ist niedrig – ein neues Foto liefert oft bessere Ergebnisse.');
   }
 
+  // Sind farbige Zeilen bereits vorher entfernt worden, zählt deren Anzahl –
+  // sonst die farbigen Einträge im Ergebnis.
+  const coloredCount = removedColored || entries.filter((e) => e.ink?.colored).length;
+
   return {
     entries,
     method,
@@ -633,5 +706,6 @@ export function parseVocabulary(ocr: OcrResult): ParseResult {
     dstLang: headerDst ?? detected.dstLang,
     ignoredLines: ignored.filter((l) => l.trim().length > 0),
     warnings,
+    coloredCount,
   };
 }

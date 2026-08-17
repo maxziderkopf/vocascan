@@ -49,6 +49,42 @@ export function Settings({ go }: { go: (screen: Screen) => void }) {
         </section>
 
         <section className="card">
+          <h2>Scan-Verhalten</h2>
+
+          <div className="switch-row">
+            <div>
+              <div style={{ fontWeight: 600 }}>Farbige Zeilen überspringen</div>
+              <p className="muted">
+                Blaue oder farbig gedruckte Beispielsätze werden nach dem Scan automatisch
+                ausgeblendet. In der Prüfansicht kannst du das jederzeit umschalten.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.ignoreColoredText}
+              style={{ width: 22, height: 22, flex: 'none' }}
+              onChange={(e) => void updateSettings({ ignoreColoredText: e.target.checked })}
+            />
+          </div>
+
+          <div className="switch-row">
+            <div>
+              <div style={{ fontWeight: 600 }}>Gründlich scannen</div>
+              <p className="muted">
+                Bei unsicherem Ergebnis läuft automatisch ein zweiter Erkennungsdurchgang mit anderer
+                Bildaufbereitung. Deutlich genauer, dauert dafür etwas länger.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.thoroughScan}
+              style={{ width: 22, height: 22, flex: 'none' }}
+              onChange={(e) => void updateSettings({ thoroughScan: e.target.checked })}
+            />
+          </div>
+        </section>
+
+        <section className="card">
           <h2>Lernrunden</h2>
           <div className="field" style={{ marginTop: 12 }}>
             <label className="label" htmlFor="session-size">

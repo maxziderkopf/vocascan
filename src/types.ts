@@ -58,6 +58,25 @@ export interface VocabSet {
   studyMs: number;
   /** Anzahl abgeschlossener Lernrunden. */
   sessions: number;
+  /** Zugehöriger Ordner. Fehlt oder null = noch nicht einsortiert. */
+  folderId?: string | null;
+}
+
+/** Ordner zum Gruppieren von Lernsets, z. B. "Englisch Klassenarbeit 12.03.". */
+export interface Folder {
+  id: string;
+  name: string;
+  /** Farbakzent für die Übersicht (CSS-Farbe). */
+  color: string;
+  createdAt: number;
+}
+
+/** Rechteck im Foto – erlaubt es, jeden Eintrag im Original nachzuschlagen. */
+export interface BBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 }
 
 /** Ein vom Parser erkanntes Vokabelpaar, bevor der Nutzer es bestätigt. */
@@ -74,6 +93,22 @@ export interface DraftEntry {
   reviewReason?: string;
   /** Herkunft: so kann der Nutzer nachvollziehen, wie erkannt wurde. */
   source: ParseMethod;
+  /** Position im Foto – für die Ausschnittsvorschau in der Prüfansicht. */
+  bbox?: BBox;
+  /** Erkannte Textfarbe: farbige Zeilen sind auf Vokabelseiten oft Beispielsätze. */
+  ink?: InkColor;
+}
+
+/** Ergebnis der Farbanalyse einer Textzeile. */
+export interface InkColor {
+  /** true = deutlich farbiger Text (nicht schwarz/grau). */
+  colored: boolean;
+  /** Farbton in Grad (0–360), nur sinnvoll wenn `colored`. */
+  hue: number;
+  /** Sättigung 0–1. */
+  saturation: number;
+  /** Menschenlesbarer Name, z. B. "blau". */
+  name: string;
 }
 
 export type ParseMethod = 'columns' | 'separator' | 'alternating' | 'ai';
@@ -87,6 +122,8 @@ export interface ParseResult {
   /** Zeilen, die zu keinem Paar geführt haben (z. B. Überschriften). */
   ignoredLines: string[];
   warnings: string[];
+  /** Wie viele Einträge farbigen Text enthalten (Beispielsätze o. Ä.). */
+  coloredCount?: number;
 }
 
 /** Qualitätsbewertung des Fotos, damit wir bei schlechten Bildern warnen können. */
@@ -103,14 +140,16 @@ export interface ImageQuality {
 export interface OcrLine {
   text: string;
   confidence: number;
-  bbox: { x0: number; y0: number; x1: number; y1: number };
+  bbox: BBox;
   words: OcrWord[];
+  /** Farbe des Textes in dieser Zeile, gemessen im Originalfoto. */
+  ink?: InkColor;
 }
 
 export interface OcrWord {
   text: string;
   confidence: number;
-  bbox: { x0: number; y0: number; x1: number; y1: number };
+  bbox: BBox;
 }
 
 export interface OcrResult {
@@ -119,6 +158,8 @@ export interface OcrResult {
   pageHeight: number;
   meanConfidence: number;
   rawText: string;
+  /** Wie viele Durchgänge nötig waren (1 = Foto war eindeutig, 2 = Nachbesserung). */
+  passes?: number;
 }
 
 export type AiProvider = 'off' | 'anthropic';
@@ -135,6 +176,17 @@ export interface Settings {
   sessionSize: number;
   /** Bei Eingabe-Quiz Groß-/Kleinschreibung und Akzente ignorieren. */
   lenientAnswers: boolean;
+  /**
+   * Farbig gedruckte Zeilen (blaue Beispielsätze, Merkkästen) beim Scannen
+   * überspringen. Auf vielen Vokabelseiten ist genau das der Text, den man
+   * nicht lernen muss.
+   */
+  ignoreColoredText: boolean;
+  /**
+   * Bei unsicherem Ergebnis automatisch einen zweiten Erkennungsdurchgang
+   * mit anderer Bildaufbereitung starten. Genauer, aber langsamer.
+   */
+  thoroughScan: boolean;
 }
 
 export interface GlobalStats {

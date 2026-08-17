@@ -15,13 +15,23 @@
 import type { ImageQuality } from '../types';
 
 /** Zielgröße der langen Kante. Groß genug für kleine Schrift, klein genug für Tempo. */
-const TARGET_LONG_EDGE = 2000;
-const MIN_LONG_EDGE = 1000;
+const TARGET_LONG_EDGE = 2200;
+/**
+ * Kleine Fotos werden hochskaliert: Tesseract braucht ungefähr 30 px
+ * Zeilenhöhe, um zuverlässig zu lesen. Lieber rechnen als raten.
+ */
+const MIN_LONG_EDGE = 1600;
 
 export interface PreparedImage {
-  /** Binarisiertes Bild für die Texterkennung. */
+  /** Binarisiertes Bild für die Texterkennung (erster Durchgang). */
   canvas: HTMLCanvasElement;
-  /** Unverändertes (nur skaliertes/entzerrtes) Bild für die Vorschau. */
+  /**
+   * Kontrastnormalisierte Graustufen für einen zweiten Durchgang. Bei manchen
+   * Fotos – dünne Schrift, Raster, farbiger Hintergrund – liest Tesseract auf
+   * dieser Variante deutlich besser als auf dem harten Schwarz-Weiß-Bild.
+   */
+  grayCanvas: HTMLCanvasElement;
+  /** Entzerrtes Farbbild – Grundlage für Vorschau und Farbanalyse. */
   preview: HTMLCanvasElement;
   quality: ImageQuality;
 }
@@ -70,13 +80,60 @@ function scaleToWorkingSize(img: HTMLImageElement): HTMLCanvasElement {
   const long = Math.max(img.naturalWidth, img.naturalHeight);
   let factor = 1;
   if (long > TARGET_LONG_EDGE) factor = TARGET_LONG_EDGE / long;
-  else if (long < MIN_LONG_EDGE) factor = Math.min(2, MIN_LONG_EDGE / long);
+  else if (long < MIN_LONG_EDGE) factor = Math.min(3, MIN_LONG_EDGE / long);
 
   const canvas = makeCanvas(img.naturalWidth * factor, img.naturalHeight * factor);
   const ctx = ctx2d(canvas);
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return canvas;
+}
+
+/**
+ * Kontrastnormalisierung: Der Grauwertbereich wird auf das 2.–98.-Perzentil
+ * gestreckt. Das hebt blasse oder dünn gedruckte Schrift an, ohne sie – anders
+ * als eine harte Schwelle – aufzulösen.
+ */
+function normalizeContrast(
+  gray: Uint8ClampedArray,
+  w: number,
+  h: number,
+): HTMLCanvasElement {
+  const histogram = new Uint32Array(256);
+  for (let i = 0; i < gray.length; i++) histogram[gray[i]]++;
+
+  const total = gray.length;
+  const lowCut = total * 0.02;
+  const highCut = total * 0.98;
+  let low = 0;
+  let high = 255;
+  let running = 0;
+  for (let v = 0; v < 256; v++) {
+    running += histogram[v];
+    if (running >= lowCut) {
+      low = v;
+      break;
+    }
+  }
+  running = 0;
+  for (let v = 0; v < 256; v++) {
+    running += histogram[v];
+    if (running >= highCut) {
+      high = v;
+      break;
+    }
+  }
+  if (high - low < 24) {
+    low = 0;
+    high = 255; // zu flaches Histogramm – lieber nichts verschlimmbessern
+  }
+
+  const scale = 255 / (high - low);
+  const out = new Uint8ClampedArray(gray.length);
+  for (let i = 0; i < gray.length; i++) {
+    out[i] = Math.min(255, Math.max(0, (gray[i] - low) * scale));
+  }
+  return grayToCanvas(out, w, h);
 }
 
 function toGray(canvas: HTMLCanvasElement): { gray: Uint8ClampedArray; w: number; h: number } {
@@ -279,6 +336,7 @@ export async function prepareImage(file: Blob): Promise<PreparedImage> {
   const second = toGray(preview);
   const binary = adaptiveThreshold(second.gray, second.w, second.h);
   const canvas = grayToCanvas(binary, second.w, second.h);
+  const grayCanvas = normalizeContrast(second.gray, second.w, second.h);
 
   const warnings: string[] = [];
   if (sharpness < 60) warnings.push('Das Foto wirkt unscharf – halte die Kamera ruhiger.');
@@ -288,5 +346,5 @@ export async function prepareImage(file: Blob): Promise<PreparedImage> {
   if (Math.max(scaled.width, scaled.height) < 900)
     warnings.push('Die Auflösung ist niedrig – gehe näher an das Blatt heran.');
 
-  return { canvas, preview, quality: { sharpness, contrast, skewDeg, warnings } };
+  return { canvas, grayCanvas, preview, quality: { sharpness, contrast, skewDeg, warnings } };
 }

@@ -3,14 +3,15 @@
  * damit die App klein bleibt und komplett offline funktioniert.
  *
  * Stores:
- *   sets  -> VocabSet            (keyPath: id)
- *   cards -> Card                (keyPath: id, Index: setId)
- *   kv    -> { key, value }      (Einstellungen, Statistik)
+ *   sets    -> VocabSet          (keyPath: id)
+ *   cards   -> Card              (keyPath: id, Index: setId)
+ *   folders -> Folder            (keyPath: id)   [seit v2]
+ *   kv      -> { key, value }    (Einstellungen, Statistik)
  */
-import type { Card, VocabSet } from '../types';
+import type { Card, Folder, VocabSet } from '../types';
 
 const DB_NAME = 'vocascan';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -29,6 +30,11 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('kv')) {
         db.createObjectStore('kv', { keyPath: 'key' });
+      }
+      // v2: Ordner. Bestehende Lernsets bleiben unverändert und gelten als
+      // "nicht einsortiert" (folderId ist dann schlicht nicht gesetzt).
+      if (!db.objectStoreNames.contains('folders')) {
+        db.createObjectStore('folders', { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -88,6 +94,34 @@ export async function deleteSet(setId: string): Promise<void> {
     const index = t.objectStore('cards').index('bySet');
     const keys = await reqToPromise(index.getAllKeys(IDBKeyRange.only(setId)));
     for (const key of keys) t.objectStore('cards').delete(key);
+  });
+}
+
+// ---------- Ordner ----------
+
+export async function getAllFolders(): Promise<Folder[]> {
+  return tx('folders', 'readonly', (t) =>
+    reqToPromise(t.objectStore('folders').getAll() as IDBRequest<Folder[]>),
+  );
+}
+
+export async function putFolder(folder: Folder): Promise<void> {
+  await tx('folders', 'readwrite', (t) => reqToPromise(t.objectStore('folders').put(folder)));
+}
+
+/**
+ * Löscht einen Ordner. Die enthaltenen Lernsets bleiben erhalten und werden
+ * wieder "nicht einsortiert" – ein Ordner ist nur eine Schublade, kein Besitzer.
+ */
+export async function deleteFolder(folderId: string): Promise<VocabSet[]> {
+  return tx(['folders', 'sets'], 'readwrite', async (t) => {
+    t.objectStore('folders').delete(folderId);
+    const sets = await reqToPromise(t.objectStore('sets').getAll() as IDBRequest<VocabSet[]>);
+    const affected = sets.filter((s) => s.folderId === folderId);
+    for (const set of affected) {
+      t.objectStore('sets').put({ ...set, folderId: null });
+    }
+    return affected.map((s) => ({ ...s, folderId: null }));
   });
 }
 

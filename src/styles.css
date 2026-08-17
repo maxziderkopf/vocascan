@@ -532,6 +532,52 @@ textarea.input:focus {
   flex-wrap: wrap;
 }
 
+/* Bildausschnitt aus dem Originalfoto – zeigt, worauf die Erkennung beruht. */
+.entry-snippet {
+  grid-column: 1 / -1;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid var(--border);
+  padding: 2px;
+}
+
+.snippet {
+  background-repeat: no-repeat;
+  border-radius: 6px;
+  image-rendering: auto;
+  min-width: 40px;
+}
+
+/* Ordner-Überschriften in der Lernset-Übersicht */
+.folder-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+.folder-head h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  flex: none;
+  display: inline-block;
+}
+
+.icon-btn.small-icon {
+  width: 34px;
+  height: 34px;
+  font-size: 0.9rem;
+}
+
 /* ------------------------------------------------------------- Lernen */
 
 .learn-card {

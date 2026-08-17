@@ -4,6 +4,8 @@ import type { Card } from '../types';
 import {
   addManualCard,
   cardsOfSet,
+  createFolder,
+  moveSetToFolder,
   removeCard,
   removeSet,
   renameSet,
@@ -33,10 +35,11 @@ export function SetDetail({
   flash?: string;
   go: (screen: Screen) => void;
 }) {
-  const { sets } = useStore();
+  const { sets, folders } = useStore();
   const set = sets.find((s) => s.id === setId);
   const cards = cardsOfSet(setId);
   const progress = summarize(cards);
+  const folder = folders.find((f) => f.id === set?.folderId);
 
   const [tab, setTab] = useState<'learn' | 'cards'>('learn');
   const [renaming, setRenaming] = useState(false);
@@ -44,6 +47,8 @@ export function SetDetail({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [newTerm, setNewTerm] = useState('');
   const [newTranslation, setNewTranslation] = useState('');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
 
   if (!set) {
     return (
@@ -70,6 +75,12 @@ export function SetDetail({
             </span>
             <span className="muted">{progress.total} Vokabeln</span>
           </div>
+          {folder && (
+            <p className="muted" style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="folder-dot" style={{ background: folder.color }} />
+              {folder.name}
+            </p>
+          )}
           <ProgressBar progress={progress} />
           <div className="stat-grid" style={{ marginTop: 14 }}>
             <Stat value={<span style={{ color: 'var(--success)' }}>✓ {progress.known}</span>} name="gelernt" />
@@ -170,6 +181,63 @@ export function SetDetail({
                     ✏️ Umbenennen
                   </button>
                 )}
+
+                <div className="field">
+                  <label className="label" htmlFor="move-folder">
+                    Ordner
+                  </label>
+                  {creatingFolder ? (
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        className="input"
+                        autoFocus
+                        value={newFolderName}
+                        placeholder="z. B. Französisch Vokabeltest"
+                        onChange={(e) => setNewFolderName(e.target.value)}
+                        onKeyDown={async (e) => {
+                          if (e.key === 'Enter' && newFolderName.trim()) {
+                            const created = await createFolder(newFolderName);
+                            await moveSetToFolder(set.id, created.id);
+                            setNewFolderName('');
+                            setCreatingFolder(false);
+                          }
+                          if (e.key === 'Escape') setCreatingFolder(false);
+                        }}
+                      />
+                      <button
+                        className="btn small"
+                        disabled={!newFolderName.trim()}
+                        onClick={async () => {
+                          const created = await createFolder(newFolderName);
+                          await moveSetToFolder(set.id, created.id);
+                          setNewFolderName('');
+                          setCreatingFolder(false);
+                        }}
+                      >
+                        OK
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <select
+                        id="move-folder"
+                        className="select"
+                        value={set.folderId ?? ''}
+                        onChange={(e) => void moveSetToFolder(set.id, e.target.value || null)}
+                      >
+                        <option value="">Kein Ordner</option>
+                        {folders.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button className="btn secondary small" onClick={() => setCreatingFolder(true)}>
+                        + Neu
+                      </button>
+                    </div>
+                  )}
+                </div>
 
                 <button
                   className="btn secondary small"
